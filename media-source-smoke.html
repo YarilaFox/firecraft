@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MediaSource native smoke check</title>
+<h1>MediaSource native smoke check</h1>
+<p>Run with --pref media_source_enabled=true. Choose a small WebM video for a real append/playback check.</p>
+<input type="file" accept="video/webm,audio/webm"><video controls></video><pre id="result"></pre>
+<script>
+const result = document.querySelector('#result');
+const log = text => { result.textContent += text + '\n'; console.log(text); };
+const assert = (value, message) => { if (!value) throw new Error(message); log('PASS ' + message); };
+const fails = (fn, name) => { try { fn(); } catch (error) { assert(error.name === name, name); return; } throw new Error('Expected ' + name); };
+(async () => {
+  assert(typeof MediaSource === 'function', 'MediaSource exposed');
+  assert(!MediaSource.isTypeSupported('video/unknown'), 'unsupported MIME rejected');
+  assert(!MediaSource.isTypeSupported('video/mp4'), 'unimplemented MP4 rejected');
+  const source = new MediaSource();
+  assert(source.readyState === 'closed', 'initial closed');
+  assert(source.sourceBuffers === source.sourceBuffers, 'stable SourceBufferList');
+  assert(source.sourceBuffers.length === 0, 'initial buffers empty');
+  fails(() => source.endOfStream(), 'InvalidStateError');
+  fails(() => source.addSourceBuffer(''), 'TypeError');
+  fails(() => source.addSourceBuffer('video/unknown'), 'NotSupportedError');
+  const mime = 'video/webm; codecs="vp8, vorbis"';
+  if (!MediaSource.isTypeSupported(mime)) { log('SKIP backend cannot decode test codecs'); return; }
+  const video = document.querySelector('video');
+  const url = URL.createObjectURL(source);
+  const opened = new Promise(resolve => source.addEventListener('sourceopen', resolve, {once:true}));
+  video.src = url;
+  await opened;
+  URL.revokeObjectURL(url);
+  assert(source.readyState === 'open', 'object URL attachment');
+  const buffer = source.addSourceBuffer(mime);
+  assert(source.sourceBuffers[0] === buffer, 'indexed buffer identity');
+  fails(() => source.addSourceBuffer(mime), 'QuotaExceededError');
+  fails(() => buffer.remove(0, 1), 'NotSupportedError');
+  fails(() => buffer.abort(), 'NotSupportedError');
+  log('Select a WebM file under 16 MiB. Confirm picture, audio and controls manually.');
+  document.querySelector('input').addEventListener('change', async event => {
+    try {
+      const file = event.target.files[0];
+      if (!file) return;
+      const bytes = await file.arrayBuffer();
+      const events = [];
+      for (const type of ['updatestart', 'update', 'updateend', 'error']) buffer.addEventListener(type, () => events.push(type));
+      const completed = new Promise((resolve, reject) => { buffer.addEventListener('updateend', resolve, {once:true}); buffer.addEventListener('error', () => reject(new Error('Backend rejected append')), {once:true}); });
+      buffer.appendBuffer(bytes);
+      assert(buffer.updating, 'append is asynchronous');
+      fails(() => source.endOfStream(), 'InvalidStateError');
+      await completed;
+      assert(events.join(',') === 'updatestart,update,updateend', 'append event order');
+      source.endOfStream();
+      assert(source.readyState === 'ended', 'endOfStream transition');
+      await video.play();
+      log('Playback started; verify actual frames and sound.');
+    } catch (error) { log('FAIL ' + error); }
+  });
+})().catch(error => log('FAIL ' + error));
+</script>

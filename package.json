@@ -1,0 +1,7 @@
+﻿{
+  "name": "firecraft",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "package": "python package-existing.py", "start": "python native.py run" }
+}
